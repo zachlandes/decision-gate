@@ -1,7 +1,7 @@
 # decision-gate
 
 > **Pre-1.0.**
-> This is 0.2.0: the interface may change, and a breaking change raises the minor version.
+> The interface may change, and a breaking change raises the minor version.
 > Unofficial; not affiliated with TypeSafe.
 
 Built with Claude Code.
