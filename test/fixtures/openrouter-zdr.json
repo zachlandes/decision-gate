@@ -1,0 +1,32 @@
+{
+  "source": "https://openrouter.ai/api/v1/endpoints/zdr",
+  "description": "Public catalog Jev rows, projected to fields verified by the provider; HTTP freshness is supplied by each test clock.",
+  "data": [
+    {
+      "name": "TypeSafe | typesafe/jev-1.14-20261014",
+      "model_id": "typesafe/jev-1.14",
+      "provider_name": "TypeSafe",
+      "tag": "typesafe/zdr",
+      "pricing": {
+        "prompt": "0.000000042",
+        "completion": "0",
+        "discount": 0
+      },
+      "context_length": 262144,
+      "max_prompt_tokens": 262144
+    },
+    {
+      "name": "TypeSafe | typesafe/jev-1.13-20260917",
+      "model_id": "typesafe/jev-1.13",
+      "provider_name": "TypeSafe",
+      "tag": "typesafe/zdr",
+      "pricing": {
+        "prompt": "0.000000042",
+        "completion": "0",
+        "discount": 0
+      },
+      "context_length": 262144,
+      "max_prompt_tokens": 262144
+    }
+  ]
+}

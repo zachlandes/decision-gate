@@ -12,8 +12,11 @@ const MODEL = "typesafe/jev-1.13";
 const VERSION = "typesafe/jev-1.13-20260917";
 const MODEL14 = "typesafe/jev-1.14";
 const VERSION14 = "typesafe/jev-1.14-20261014";
-const policy = { zdr: true, data_collection: "deny", allow_fallbacks: false, only: ["typesafe"] };
-const eligible = (model = MODEL) => ({ name: `TypeSafe | ${model === MODEL14 ? VERSION14 : VERSION}`, model_id: model, provider_name: "TypeSafe", tag: "typesafe", pricing: { prompt: "0.000000042", completion: "0" }, context_length: 262144, max_prompt_tokens: 262144 });
+// Intent: verify and select the exact public ZDR route without weakening existing guards.
+// This file owns the outbound policy assertion; catalog values come from captured public rows.
+const policy = { zdr: true, data_collection: "deny", allow_fallbacks: false, only: ["typesafe/zdr"] };
+const catalogFixture = JSON.parse(readFileSync(new URL("./fixtures/openrouter-zdr.json", import.meta.url), "utf8"));
+const eligible = (model = MODEL) => structuredClone(catalogFixture.data.find((entry) => entry.model_id === model));
 const request = (state = "public") => ({ state, questions: { q: { type: "noul", instructions: "Is this useful?" } } });
 const response = (fields = {}) => new Response(JSON.stringify({ model: VERSION, provider: "TypeSafe", answers: { q: { type: "noul", noul: 0.8 } }, usage: { input_tokens: 275, output_tokens: 0, cost: 999 }, ...fields }));
 
@@ -40,7 +43,8 @@ async function ask(jev, body = request(), options = {}) {
   finally { await run.close(); }
 }
 
-// All fixtures are made up and every network boundary is replaced by injected fetch
+// Catalog rows are public recordings; request/answer values are stand-ins.
+// Every network boundary is replaced by injected fetch; assertions inspect the gate's sends and ledger.
 test("OpenRouter owns its endpoint, key, pinned model and rate defaults", async (t) => {
   const f = setup(t, { config: { limits: { requests_per_minute: 999, in_flight: 9 } } });
   const jev = f.open();
@@ -226,25 +230,32 @@ test("metadata, logging, plugins, fallback models and unknown fields cannot reac
 });
 
 const catalogCases = {
-  missing: () => ({ data: [] }),
-  changed: () => ({ data: [{ ...eligible(), name: "TypeSafe | typesafe/jev-1.14-20261013" }] }),
-  provider: () => ({ data: [{ ...eligible(), provider_name: "Other" }] }),
-  tag: () => ({ data: [{ ...eligible(), tag: "other" }] }),
-  duplicate: () => ({ data: [eligible(), eligible()] }),
-  price: () => ({ data: [{ ...eligible(), pricing: { prompt: "0.00001", completion: "0" } }] }),
-  limits: () => ({ data: [{ ...eligible(), max_prompt_tokens: 16000 }] }),
-  malformed: () => ({ data: {} }),
-  unrelated: () => ({ data: [{ ...eligible(), model_id: "typesafe/jev-latest" }] })
+  missing: (model) => ({ data: [] }),
+  changed: (model) => ({ data: [{ ...eligible(model), name: "TypeSafe | typesafe/jev-1.14-20261013" }] }),
+  provider: (model) => ({ data: [{ ...eligible(model), provider_name: "Other" }] }),
+  tag: (model) => ({ data: [{ ...eligible(model), tag: "other" }] }),
+  broad: (model) => ({ data: [{ ...eligible(model), tag: "typesafe" }] }),
+  variant: (model) => ({ data: [{ ...eligible(model), tag: "typesafe/other" }] }),
+  ambiguous: (model) => ({ data: [eligible(model), { ...eligible(model), tag: "typesafe" }] }),
+  duplicate: (model) => ({ data: [eligible(model), eligible(model)] }),
+  price: (model) => ({ data: [{ ...eligible(model), pricing: { prompt: "0.00001", completion: "0" } }] }),
+  limits: (model) => ({ data: [{ ...eligible(model), max_prompt_tokens: 16000 }] }),
+  context: (model) => ({ data: [{ ...eligible(model), context_length: 64000 }] }),
+  completion: (model) => ({ data: [{ ...eligible(model), pricing: { ...eligible(model).pricing, completion: "0.000001" } }] }),
+  malformed: (model) => ({ data: {} }),
+  unrelated: (model) => ({ data: [{ ...eligible(model), model_id: "typesafe/jev-latest" }] })
 };
-for (const [name, build] of Object.entries(catalogCases)) {
-  test(`the ${name} ZDR catalog refuses without any paid attempt or spend`, async (t) => {
-    const f = setup(t, { catalog: ({ now }) => new Response(JSON.stringify(build()), { headers: { date: new Date(now).toUTCString() } }) });
-    const run = f.open({ maxRetries: 2 }).run({ customerValues: "zdr" });
-    await assert.rejects(run.ask(request("example@example.test")), /ZDR catalog|ZDR eligibility/);
-    await run.close();
-    assert.deepEqual(f.sent.map(({ url }) => url), [CATALOG]);
-    assert.equal(run.summary().committed_usd, 0);
-  });
+for (const [callerModel, wireModel] of [[PINNED_MODEL, MODEL], ["jev-1.14.0", MODEL14]]) {
+  for (const [name, build] of Object.entries(catalogCases)) {
+    test(`the ${name} ZDR catalog for ${callerModel} refuses without any paid attempt or spend`, async (t) => {
+      const f = setup(t, { catalog: ({ now }) => new Response(JSON.stringify(build(wireModel)), { headers: { date: new Date(now).toUTCString() } }) });
+      const run = f.open({ maxRetries: 2 }).run({ customerValues: "zdr" });
+      await assert.rejects(run.ask({ ...request("example@example.test"), model: callerModel }), /ZDR catalog|ZDR eligibility/);
+      await run.close();
+      assert.deepEqual(f.sent.map(({ url }) => url), [CATALOG]);
+      assert.equal(run.summary().committed_usd, 0);
+    });
+  }
 }
 
 for (const [name, catalog] of Object.entries({
@@ -353,6 +364,10 @@ test("OpenRouter retains conservative default-context request limits despite the
   const f = setup(t);
   await assert.rejects(ask(f.open(), request("x".repeat(129000))), /32000-token/);
   assert.equal(f.sent.length, 0);
+  // Several individually valid questions still cannot exceed the local total ceiling.
+  const questions = Object.fromEntries(["a", "b", "c"].map((id) => [id, { type: "noul", instructions: "x".repeat(86000) }]));
+  await assert.rejects(ask(f.open(), { state: "public", questions }), /64000-token/);
+  assert.equal(f.sent.length, 0);
 });
 
 test("each requested version requires its own eligible ZDR endpoint", async (t) => {
@@ -375,7 +390,9 @@ test("concurrent requests keep their own exact route and answering version", asy
   const results = await Promise.all([PINNED_MODEL, "jev-1.14.0"].map((model) => run.ask({ ...request(), model })));
   await run.close();
   assert.deepEqual(results.map(({ model }) => model), [VERSION, VERSION14]);
-  assert.deepEqual(f.sent.filter(({ url }) => url === ENDPOINT).map(({ body }) => body.model).sort(), [MODEL, MODEL14]);
+  const sends = f.sent.filter(({ url }) => url === ENDPOINT);
+  assert.deepEqual(sends.map(({ body }) => body.model).sort(), [MODEL, MODEL14]);
+  for (const { body } of sends) assert.deepEqual(body.provider, policy);
 });
 
 test("preview Box retries recheck 1.14 eligibility and preserve the danger-zone header and enforced ZDR", async (t) => {

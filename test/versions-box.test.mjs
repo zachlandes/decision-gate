@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ALLOWED_MODELS, PINNED_MODEL, openJev, usdFor } from "../lib/index.mjs";
 
+// Intent: both supported Jev versions and preview Box retain exact ZDR routing.
+// Public catalog values are owned by the recorded fixture, not reconstructed from wire().
+const catalogFixture = JSON.parse(readFileSync(new URL("./fixtures/openrouter-zdr.json", import.meta.url), "utf8"));
 const latest = "jev-1.14.0";
 const wire = (provider, model = PINNED_MODEL) => provider === "typesafe" ? model : provider === "openrouter" ? `typesafe/jev-${model === latest ? "1.14" : "1.13"}` : `typesafe-ai/${model}`;
 const endpointVersion = (model) => model.endsWith("1.14") ? "typesafe/jev-1.14-20261014" : "typesafe/jev-1.13-20260917";
@@ -28,7 +31,7 @@ function setup(t, provider = "typesafe", answer) {
   const fetch = async (url, init) => {
     if (url === "https://openrouter.ai/api/v1/endpoints/zdr") {
       checks.push({ url, init });
-      return new Response(JSON.stringify({ data: [PINNED_MODEL, latest].map((version) => ({ name: `TypeSafe | ${endpointVersion(wire(provider, version))}`, model_id: wire(provider, version), provider_name: "TypeSafe", tag: "typesafe", pricing: { prompt: "0.000000042", completion: "0" }, context_length: 262144, max_prompt_tokens: 262144 })) }), { headers: { date: new Date().toUTCString() } });
+      return new Response(JSON.stringify({ data: catalogFixture.data }), { headers: { date: new Date().toUTCString() } });
     }
     const body = JSON.parse(init.body);
     sent.push({ url, headers: new Headers(init.headers), body });
@@ -85,7 +88,7 @@ test("OpenRouter reports the dated answering version and validates the requested
     const result = await ask(f.open(), request(model));
     assert.equal(result.model, endpointVersion(wire("openrouter", model)));
     assert.ok(f.notices.at(-1).endsWith(`answered with model ${result.model}`));
-    assert.deepEqual(f.sent.at(-1).body.provider, { zdr: true, data_collection: "deny", allow_fallbacks: false, only: ["typesafe"] });
+    assert.deepEqual(f.sent.at(-1).body.provider, { zdr: true, data_collection: "deny", allow_fallbacks: false, only: ["typesafe/zdr"] });
   }
   assert.equal(f.checks.length, 2);
 });
