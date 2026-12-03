@@ -225,7 +225,7 @@ The general OpenRouter model list omits these evaluation models; it is not evide
 Every OpenRouter attempt, including retries, forces these provider preferences:
 
 ```json
-{ "zdr": true, "data_collection": "deny", "allow_fallbacks": false, "only": ["typesafe"] }
+{ "zdr": true, "data_collection": "deny", "allow_fallbacks": false, "only": ["typesafe/zdr"] }
 ```
 
 A request carrying its own `provider` field is refused before anything is sent, whatever it holds; the gate adds the preferences above itself.
@@ -233,7 +233,9 @@ Only `model`, `state`, `questions` and preview Box `assets` are accepted as top-
 Questions accept only `type`, `instructions` and `criteria`.
 
 Immediately before each paid attempt, after rate/spend waits, the gate fetches the public [ZDR endpoint catalog](https://openrouter.ai/api/v1/endpoints/zdr) without credentials or local caching.
-It requires exactly one TypeSafe endpoint for the requested model, named `TypeSafe | typesafe/jev-1.13-20260917` or `TypeSafe | typesafe/jev-1.14-20261014` as appropriate, with the expected provider tag, price and advertised capacity.
+It requires exactly one TypeSafe endpoint for the requested model, named `TypeSafe | typesafe/jev-1.13-20260917` or `TypeSafe | typesafe/jev-1.14-20261014` as appropriate, with the exact `typesafe/zdr` provider tag, expected price and advertised capacity.
+The outbound selector uses that same exact tag: the broad `typesafe` selector would also match provider variants.
+Missing, changed or ambiguous TypeSafe routes fail closed before sending.
 It refuses missing, changed, ambiguous, unreadable or unavailable eligibility, redirects, undated responses and catalogs older than 60 seconds by HTTP Date or Age; at most five seconds of future server clock skew is accepted.
 A retry cannot reuse a previous attempt's catalog check.
 After the check, the attempt is confirmed against the account's pause and rate window at the moment it is sent; if another caller recorded a pause meanwhile, it waits that out and checks the catalog again.
